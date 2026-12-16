@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Infra 技术备忘录 #01 | Transformer 与 Attention 演进全解</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --primary: #1d4ed8;
+      --primary-light: #eff6ff;
+      --accent: #0f766e;
+      --accent-light: #f0fdfa;
+      --warn-bg: #fffbeb;
+      --warn-border: #f59e0b;
+      --code-bg: #1e293b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* 侧边导航栏 */
+    aside {
+      width: 280px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 24px 20px;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      overflow-y: auto;
+    }
+
+    .brand {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--primary);
+      margin-bottom: 6px;
+      letter-spacing: -0.02em;
+    }
+
+    .meta-tag {
+      display: inline-block;
+      font-size: 0.75rem;
+      background: var(--primary-light);
+      color: var(--primary);
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 18px;
+      font-weight: 600;
+    }
+
+    .search-box {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.88rem;
+      margin-bottom: 20px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    .search-box:focus {
+      border-color: var(--primary);
+    }
+
+    nav ul {
+      list-style: none;
+    }
+
+    nav li {
+      margin-bottom: 8px;
+    }
+
+    nav a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      transition: all 0.15s;
+    }
+
+    nav a:hover {
+      background: var(--primary-light);
+      color: var(--primary);
+      font-weight: 500;
+    }
+
+    /* 主内容区 */
+    main {
+      margin-left: 280px;
+      padding: 40px 48px;
+      max-width: 980px;
+      width: 100%;
+    }
+
+    header {
+      margin-bottom: 32px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h1 {
+      font-size: 1.85rem;
+      font-weight: 800;
+      color: var(--text);
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 28px 32px;
+      margin-bottom: 28px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+
+    h2 {
+      font-size: 1.3rem;
+      color: var(--text);
+      margin-bottom: 16px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--primary-light);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h3 {
+      font-size: 1.05rem;
+      color: var(--primary);
+      margin: 18px 0 8px 0;
+    }
+
+    p {
+      margin-bottom: 12px;
+      font-size: 0.96rem;
+    }
+
+    ul, ol {
+      margin-left: 22px;
+      margin-bottom: 14px;
+      font-size: 0.95rem;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    /* 信息高亮框 */
+    .callout {
+      background: var(--primary-light);
+      border-left: 4px solid var(--primary);
+      padding: 14px 18px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0;
+      font-size: 0.93rem;
+    }
+
+    .callout-green {
+      background: var(--accent-light);
+      border-left: 4px solid var(--accent);
+      padding: 14px 18px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0;
+      font-size: 0.93rem;
+    }
+
+    .callout-warn {
+      background: var(--warn-bg);
+      border-left: 4px solid var(--warn-border);
+      padding: 14px 18px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0;
+      font-size: 0.93rem;
+    }
+
+    /* 表格样式 */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 0.9rem;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    tr:nth-child(even) td {
+      background: #fafaf9;
+    }
+
+    /* 交互式 Q&A 折叠卡片 */
+    details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 12px;
+      background: #fcfcfd;
+    }
+
+    summary {
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 0.95rem;
+      outline: none;
+    }
+
+    summary:hover {
+      color: var(--primary);
+    }
+
+    details[open] summary {
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed var(--border);
+    }
+
+    code {
+      background: #f1f5f9;
+      color: #be123c;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+    }
+
+    .flow-diagram {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88rem;
+      color: var(--text);
+      margin: 16px 0;
+      overflow-x: auto;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 0.78rem;
+      border-radius: 4px;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .highlight {
+      background-color: #fef08a;
+      padding: 0 2px;
+    }
+
+    @media (max-width: 860px) {
+      body {
+        flex-direction: column;
+      }
+      aside {
+        position: static;
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      main {
+        margin-left: 0;
+        padding: 24px 20px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 侧边栏 -->
+  <aside>
+    <div class="brand">AI Infra 技术备忘录</div>
+    <span class="meta-tag">Lecture 01 · Transformer & Attention</span>
+    <input type="text" id="searchInput" class="search-box" placeholder="输入关键词过滤（如 MLA, SRAM）..." />
+    <nav>
+      <ul>
+        <li><a href="#sec-overview">0. 课程全景与因果主线</a></li>
+        <li><a href="#sec-block">1. Transformer Block 骨架</a></li>
+        <li><a href="#sec-history">2. 演进史：MLP → RNN → Attention</a></li>
+        <li><a href="#sec-mha">3. 多头注意力 (MHA) 的本质</a></li>
+        <li><a href="#sec-algo">4. 算法瘦身：MQA / GQA / MLA</a></li>
+        <li><a href="#sec-sys">5. 系统工程：Paged & FlashAttention</a></li>
+        <li><a href="#sec-qa">6. 深度追问 Q&A 精选库</a></li>
+        <li><a href="#sec-asr">7. 原文 ASR 转录纠错对照表</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- 主体内容 -->
+  <main id="contentArea">
+    <header>
+      <h1>Transformer 积木与 Attention 软硬协同演进</h1>
+      <div class="subtitle">基于 AI Infra 入门课程第一讲转录整理 · 融合底层硬件架构与工程 Trade-off 拆解</div>
+    </header>
+
+    <!-- 0. 课程全景 -->
+    <section id="sec-overview" class="searchable">
+      <h2>0. 课程全景与核心思维框架</h2>
+      <p>所有 AI 基础设施（AI Infra）的优化，本质上都是在<strong>计算量（Compute）、显存容量（Memory Capacity）和显存带宽（Memory Bandwidth）</strong>之间做工程权衡（Trade-off，没有免费的午餐）。</p>
+      <div class="flow-diagram">
+        Transformer Block 骨架 (Attention 先行，MoE 占 80% 参数)<br/>
+        ↓<br/>
+        历史破局：MLP (定长) → RNN (串行+长程遗忘) → Attention (全局点积+GPU并行)<br/>
+        ↓<br/>
+        多头分工：MHA (多子空间特征提取 + 多卡并行切分)<br/>
+        ↓<br/>
+        算法层优化 (压缩 KV Cache)：MHA → MQA → GQA → MLA (DeepSeek 用计算换显存)<br/>
+        ↓<br/>
+        系统工程优化 (压榨 GPU 硬件)：PagedAttention (分页去碎片) → FlashAttention (SRAM 分块流式计算)
+      </div>
+    </section>
+
+    <!-- 1. Transformer Block -->
+    <section id="sec-block" class="searchable">
+      <h2>1. 大模型的骨架：Transformer Block 内部结构</h2>
+      <p>无论模型名称如何变化（如 DeepSeek、Qwen、GLM），主流大语言模型均由几十个完全相同的 <strong>Transformer Block</strong> 纵向堆叠而成（例如 DeepSeek 堆叠 64 层，部分模型达 78 层）。</p>
+      
+      <h3>执行顺序（严格串联）</h3>
+      <div class="flow-diagram">
+        输入 (Prompt) → 归一化 (Norm) → <strong>Attention (理清上下文)</strong> → 归一化 (Norm) → <strong>MoE (调用知识库)</strong>
+      </div>
+
+      <ul>
+        <li><strong>第一站 Attention（逻辑推理神经）</strong>：让当前词回头检索历史所有词，搞清楚指代与上下文逻辑。算法最复杂，但自身参数量很小。</li>
+        <li><strong>第二站 MoE（混合专家知识仓库）</strong>：替代了早期模型的 FFN（前馈神经网络），根据语境路由激活最相关的几个“专家”网络，调取存储的世界知识。</li>
+      </ul>
+
+      <div class="callout">
+        <strong>反直觉常识（80/20 法则）：</strong>在拥有数千亿参数的模型中，<strong>MoE 占据了绝大部分参数权重（约 80%）</strong>，而结构复杂的 Attention 仅占约 20%。
+      </div>
+    </section>
+
+    <!-- 2. 演进史 -->
+    <section id="sec-history" class="searchable">
+      <h2>2. 为什么历史淘汰了早期网络，非要发明 Attention？</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>模型架构</th>
+            <th>工作方式</th>
+            <th>核心缺陷 / 破局点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>MLP</strong><br/><span class="badge">多层感知机</span></td>
+            <td>固定长度的输入神经元网格</td>
+            <td><strong>缺陷：</strong>人类语言长短不一，定长输入格子无法自然处理变长序列。</td>
+          </tr>
+          <tr>
+            <td><strong>RNN</strong><br/><span class="badge">循环神经网络</span></td>
+            <td>逐词读取，用新词不断覆盖更新固定大小的隐藏状态（Hidden State）</td>
+            <td><strong>两大死穴：</strong><br/>1. <strong>无法并行</strong>：必须算完第 1 个词才能算第 2 个词，GPU 算力闲置。<br/>2. <strong>长程依赖遗忘</strong>：句子一长，开头的词（如主语代词）被反复覆盖稀释，彻底遗忘。</td>
+          </tr>
+          <tr>
+            <td><strong>Attention</strong><br/><span class="badge">注意力机制</span></td>
+            <td>保留所有历史词，当前词（Query）直接与所有历史词（Key）做点积打分，对 Value 加权求和</td>
+            <td><strong>双重突破：</strong><br/>1. <strong>无损长程记忆</strong>：无论距离多远，一步点积直接跨过中间词精准捞回开头信息。<br/>2. <strong>GPU 全并行</strong>：整句话打分打包成一次通用矩阵乘法（GEMM），一次性并行算完。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 3. MHA -->
+    <section id="sec-mha" class="searchable">
+      <h2>3. 为什么单头不够用，非要搞多头（Multi-Head, MHA）？</h2>
+      <p>单头 Attention 只有一套 Q/K/V 权重矩阵，相当于只派一个质检员同时检查语法、指代和情感，特征混杂且颗粒度粗。<strong>多头注意力（MHA）</strong>借鉴了 CNN（卷积神经网络）多个滤波器的思想：</p>
+      <ul>
+        <li><strong>视角分工（投影到不同潜在子空间）</strong>：将权重拆分为 32 或 64 个独立的“头”。1 号头专盯名词与代词指代，2 号头专看动词时态，3 号头捕捉方位介词，最后通过输出矩阵拼接融合。</li>
+        <li><strong>工程红利（天然适配多卡并行）</strong>：各个头之间在计算时互不依赖。分布式部署时（Tensor Parallelism），可直接按“头”切分到多张 GPU 上同步计算，通信开销极低。</li>
+      </ul>
+      <div class="callout-warn">
+        <strong>面试重点提示：</strong>AI Infra 工程面试中，手写代码最常考的就是最经典的 <strong>MHA（Multi-Head Attention）</strong>；回答概念题时则需按“历史痛点 → 演进脉络 → 工程权衡”展开。
+      </div>
+    </section>
+
+    <!-- 4. 算法瘦身 -->
+    <section id="sec-algo" class="searchable">
+      <h2>4. 算法层演进：压缩 KV Cache 的四大变体</h2>
+      <p><strong>痛点背景：</strong>推理生成新词时，为避免重算历史词的 K 和 V，系统将其缓存在显存中（即 <strong>KV Cache</strong>，注意其与特定模型绑定，切换模型需全部重算）。长文本与高并发下，MHA 的海量 KV Cache 会直接撑爆显存。</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>机制名称</th>
+            <th>提出方 / 年份</th>
+            <th>核心做法</th>
+            <th>工程权衡（Trade-off）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>MHA</strong><br/>Multi-Head</td>
+            <td>Google (2017)</td>
+            <td>每个 Query 头拥有独立的一套 K 和 V</td>
+            <td>精度最高，但 KV Cache 显存占用极大，推理受限于显存带宽。</td>
+          </tr>
+          <tr>
+            <td><strong>MQA</strong><br/>Multi-Query</td>
+            <td>Google (2019)</td>
+            <td>所有 Query 头<strong>共享同一组</strong> K 和 V</td>
+            <td>显存省几十倍、速度极快，但<strong>模型精度明显下降且训练不稳定</strong>。</td>
+          </tr>
+          <tr>
+            <td><strong>GQA</strong><br/>Grouped-Query</td>
+            <td>Google (2023)</td>
+            <td>相邻 Query 分组（如 32 头分 8 组），组内共享 1 套 K/V</td>
+            <td><strong>主流平衡方案</strong>（Llama 3 / Qwen 采用）：大幅省存储且精度近乎 MHA；注意计算时仍会复制还原，<strong>计算量未减</strong>。</td>
+          </tr>
+          <tr>
+            <td><strong>MLA</strong><br/>Multi-Head Latent</td>
+            <td>DeepSeek (2024)</td>
+            <td>存入缓存前先投影压缩为极小的<strong>潜在向量（Latent Vector）</strong>；计算前再用矩阵上投影还原</td>
+            <td><strong>用计算换显存（Trade compute for memory）</strong>：增加了矩阵上投影计算量，但大幅压低显存占用，长上下文优势巨大。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 5. 系统工程优化 -->
+    <section id="sec-sys" class="searchable">
+      <h2>5. 系统工程层优化：PagedAttention 与 FlashAttention</h2>
+      <p>算法之外，工程师通过重构内存管理与芯片层级调度，在不改变任何数学结果的前提下将推理吞吐榨出十余倍：</p>
+
+      <h3>5.1 PagedAttention（由 vLLM 提出 —— 解决显存碎片浪费）</h3>
+      <ul>
+        <li><strong>痛点</strong>：传统系统无法预知对话长度，必须按最大长度（如 4096）为每个请求预先锁定一整块连续显存“大包厢”，短对话导致大量空间闲置浪费。</li>
+        <li><strong>解法</strong>：借鉴操作系统<strong>虚拟内存分页（Paging）</strong>，将显存切分为固定大小的迷你块（Block/Page，如每块 4 个 Token），按需非连续动态分配，彻底消除内部碎片，大幅提升并发量。</li>
+      </ul>
+
+      <h3>5.2 FlashAttention（解决 GPU 内部 HBM 与 SRAM 的“内存墙”瓶颈）</h3>
+      <p>GPU 内部存在两级存储：<strong>HBM（高带宽显存）</strong>容量大（80GB/180GB）但读写慢；<strong>SRAM（片上高速缓存）</strong>紧贴计算核心、速度极快，但容量极小（仅约 128KB）。</p>
+      <ul>
+        <li><strong>痛点（仓库折返跑）</strong>：长上下文（Prefill 阶段）下，完整注意力得分矩阵为 $N \times N$，远超 SRAM 容量，迫使 GPU 反复将中间大矩阵写回慢速 HBM 再读出，算力核心 90% 时间在等数据搬运。</li>
+        <li><strong>解法（Tiling 分块 + Online Softmax 在线归一化）</strong>：
+          <ol>
+            <li><strong>化整为零</strong>：把 $Q, K, V$ 切成固定大小的极小方块（如 $64 \times 64$），拉入极快的 SRAM 中一口气完成“算局部得分 → 局部归一化 → 累加输出”，中间得分就地销毁，<strong>永不写回 HBM</strong>。</li>
+            <li><strong>在线修正</strong>：每算完一个新块，利用数学缩放公式动态修正前面已累加的局部 Softmax 结果，无需看全整行即可流式推进。</li>
+          </ol>
+        </li>
+      </ul>
+
+      <div class="callout-green">
+        <strong>为什么显存占用从 $O(N^2)$ 降为 $O(N)$？</strong><br/>
+        • <strong>注意区分：</strong>FlashAttention 降低的是<strong>显存空间复杂度</strong>（总浮点计算量 FLOPs 依然是 $O(N^2)$，甚至因重算略增一点）。<br/>
+        • <strong>原理直观对比：</strong>传统方法在主显存 HBM 里铺开一张 $N \times N$ 的巨型草稿纸存下所有两两打分；FlashAttention 在 HBM 里只存随长度线性增长的输入/输出（$O(N)$）及每行 2 个统计标量，所有中间草稿全在一张固定大小的 $64 \times 64$ <strong>SRAM 便签纸（$O(1)$）</strong>上写完即擦、循环复用。
+      </div>
+    </section>
+
+    <!-- 6. 深度追问 Q&A -->
+    <section id="sec-qa" class="searchable">
+      <h2>6. 对话深度追问 Q&A 精选库（点击展开）</h2>
+
+      <details open>
+        <summary>Q1：Transformer 里的“归一化（Normalization）”是什么？它和 Softmax 是一回事吗？</summary>
+        <p><strong>完全不同，目的与结果截然相反：</strong></p>
+        <ul>
+          <li><strong>层归一化（LayerNorm / RMSNorm）是“稳压器”</strong>：将向量减均值、除标准差，把数值整体缩放回 $-1$ 到 $+1$ 左右的稳定区间（<strong>有正有负，加和不为 1</strong>），防止几十层矩阵连乘导致梯度爆炸或数值溢出。</li>
+          <li><strong>Softmax 是“百分比概率分配器”</strong>：先取指数 $e^x$ 放大差距再除以总和，输出<strong>全部为 $0 \sim 1$ 之间的正数，且总和严格等于 1</strong>，专门用于注意力打分权重或词表概率预测。</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Q2：FlashAttention 看起来把矩阵切碎、还要动态修正缩放，计算步骤变多了，为什么反而快 10～20 倍？</summary>
+        <p>因为现代 GPU 的核心瓶颈在于<strong>访存带宽（Memory-bound）而非算力（Compute-bound）</strong>。虽然切块与 Online Softmax 增加了少量数学计算开销，但它彻底消除了向慢速 HBM 反复读写 $N \times N$ 中间矩阵的“物流时间”，让计算单元全速在极快的片上 SRAM 里运转。</p>
+      </details>
+
+      <details>
+        <summary>Q3：FlashAttention 2 / 3 / 4 之间有什么区别？</summary>
+        <p>核心分块流式思想一致，主要区别在于<strong>针对不同代际 NVIDIA GPU 硬件特性的底层适配</strong>：FlashAttention-2 针对 Hopper 架构（如 H100）优化了线程调度；FlashAttention-3/4 则进一步适配 Hopper 与 Blackwell 架构（如 B200）的异步内存拷贝指令与 FP8 低精度硬件单元。</p>
+      </details>
+
+      <details>
+        <summary>Q4：Prefill（预填充）和 Decode（解码）阶段，Attention 的压力有何不同？</summary>
+        <ul>
+          <li><strong>Prefill 阶段（处理用户输入的整个长 Prompt）</strong>：一次性并行计算所有输入 Token 之间的注意力，面临巨大的 $N \times N$ 矩阵实例化与算力压力，是 <strong>FlashAttention</strong> 发挥威力的主战场。</li>
+          <li><strong>Decode 阶段（逐个 Token 往外吐字）</strong>：每次只用 1 个新词去查询历史所有的 KV Cache，计算量很小但每吐一个字都要把庞大的历史 KV Cache 从 HBM 读一遍（严重受限于显存容量与带宽），是 <strong>GQA / MLA 和 PagedAttention</strong> 解决的核心痛点。</li>
+        </ul>
+      </details>
+    </section>
+
+    <!-- 7. ASR 转录纠错 -->
+    <section id="sec-asr" class="searchable">
+      <h2>7. 原文语音转录（ASR）同音误识别对照表</h2>
+      <p>方便回溯原始英文讲稿时的术语还原：</p>
+      <table>
+        <thead>
+          <tr>
+            <th>原文误识别词</th>
+            <th>正确技术术语</th>
+            <th>含义说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>DeepSea</code> / <code>deep seek</code></td>
+            <td><strong>DeepSeek</strong></td>
+            <td>深度求索（提出 MLA 与稀疏注意力）</td>
+          </tr>
+          <tr>
+            <td><code>Gwen</code></td>
+            <td><strong>Qwen</strong></td>
+            <td>阿里通义千问大模型</td>
+          </tr>
+          <tr>
+            <td><code>V V L L M</code> / <code>VLM</code></td>
+            <td><strong>vLLM</strong></td>
+            <td>UC Berkeley 开源的高吞吐推理引擎（PagedAttention 载体）</td>
+          </tr>
+          <tr>
+            <td><code>KB computation / heads</code></td>
+            <td><strong>KV computation / heads</strong></td>
+            <td>Key-Value 键值计算与注意力头数</td>
+          </tr>
+          <tr>
+            <td><code>preview and decode</code></td>
+            <td><strong>Prefill and Decode</strong></td>
+            <td>大模型推理的“预填充”与“解码”两阶段</td>
+          </tr>
+          <tr>
+            <td><code>rows of max</code></td>
+            <td><strong>Row Softmax</strong></td>
+            <td>按行执行 Softmax 归一化</td>
+          </tr>
+          <tr>
+            <td><code>a gentle workloads</code></td>
+            <td><strong>Agentic workloads</strong></td>
+            <td>AI 智能体工作负载（通常伴随极长上下文读代码/文档）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    // 关键词实时过滤高亮脚本
+    const searchInput = document.getElementById('searchInput');
+    const sections = document.querySelectorAll('.searchable');
+
+    searchInput.addEventListener('input', function () {
+      const query = this.value.trim().toLowerCase();
+
+      sections.forEach(sec => {
+        const text = sec.innerText.toLowerCase();
+        if (!query || text.includes(query)) {
+          sec.style.display = 'block';
+        } else {
+          sec.style.display = 'none';
+        }
+      });
+    });
+  </script>
+</body>
+</html>˛
