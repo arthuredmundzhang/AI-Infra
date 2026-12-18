@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Infra 笔记：混合专家模型 (MoE) 核心原理解析</title>
+  <style>
+    /* ==========================================================================
+       设计令牌 (Design Tokens) - 浅色与深色模式适配
+       ========================================================================== */
+    :root {
+      --bg-body: #ffffff;
+      --bg-surface: #f8fafc;
+      --bg-card: #ffffff;
+      --bg-code: #0f172a;
+      --bg-nav: rgba(255, 255, 255, 0.85);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --text-code: #e2e8f0;
+      --border-color: #e2e8f0;
+      --border-subtle: #f1f5f9;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-text: #1e40af;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+      --warning: #d97706;
+      --warning-soft: #fffbeb;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --sidebar-width: 260px;
+      --header-height: 60px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-body: #0b1120;
+      --bg-surface: #111827;
+      --bg-card: #151f32;
+      --bg-code: #060a14;
+      --bg-nav: rgba(11, 17, 32, 0.85);
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --text-code: #e2e8f0;
+      --border-color: #1e293b;
+      --border-subtle: #162032;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-text: #93c5fd;
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.12);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
+    }
+
+    /* ==========================================================================
+       基础重置与排版
+       ========================================================================== */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: calc(var(--header-height) + 24px);
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-body);
+      color: var(--text-primary);
+      line-height: 1.75;
+      font-size: 15.5px;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    /* 顶部导航栏 */
+    .topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--header-height);
+      background: var(--bg-nav);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      z-index: 100;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .menu-btn {
+      display: none;
+      background: transparent;
+      border: 1px solid var(--border-color);
+      color: var(--text-primary);
+      border-radius: var(--radius-sm);
+      padding: 6px 8px;
+      cursor: pointer;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--text-primary);
+      text-decoration: none;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-badge {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(59, 130, 246, 0.2);
+    }
+
+    .theme-toggle {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      color: var(--text-secondary);
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .theme-toggle:hover {
+      border-color: var(--accent);
+      color: var(--text-primary);
+    }
+
+    /* 主体布局 */
+    .layout {
+      display: flex;
+      padding-top: var(--header-height);
+      min-height: 100vh;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    /* 侧边栏目录 */
+    .sidebar {
+      position: fixed;
+      top: var(--header-height);
+      bottom: 0;
+      width: var(--sidebar-width);
+      padding: 28px 16px;
+      border-right: 1px solid var(--border-color);
+      background: var(--bg-body);
+      overflow-y: auto;
+      z-index: 90;
+      transition: transform 0.25s ease;
+    }
+
+    .sidebar-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      padding: 0 12px 12px;
+    }
+
+    .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      transition: all 0.15s ease;
+    }
+
+    .nav-link:hover {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+
+    .nav-link.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .nav-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.7;
+      min-width: 18px;
+    }
+
+    /* 正文区域 */
+    .content {
+      flex: 1;
+      margin-left: var(--sidebar-width);
+      padding: 40px 48px 96px;
+      max-width: 960px;
+    }
+
+    /* 头部 Hero */
+    .hero {
+      padding-bottom: 32px;
+      margin-bottom: 40px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+
+    .hero h1 {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+      margin-bottom: 16px;
+      color: var(--text-primary);
+    }
+
+    .hero-desc {
+      font-size: 16px;
+      color: var(--text-secondary);
+      max-width: 720px;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    .meta-pill {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    /* 章节样式 */
+    section {
+      margin-bottom: 56px;
+      scroll-margin-top: calc(var(--header-height) + 28px);
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .section-badge {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+    }
+
+    h2 {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+    }
+
+    h3 {
+      font-size: 16.5px;
+      font-weight: 600;
+      margin: 24px 0 10px;
+      color: var(--text-primary);
+    }
+
+    p {
+      margin-bottom: 14px;
+      color: var(--text-secondary);
+    }
+
+    ul, ol {
+      margin: 10px 0 18px 22px;
+      color: var(--text-secondary);
+    }
+
+    li {
+      margin-bottom: 8px;
+    }
+
+    strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.875em;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--accent-text);
+    }
+
+    /* 对比卡片网格 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+      margin: 20px 0;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .tag-blue { background: var(--accent-soft); color: var(--accent-text); }
+    .tag-green { background: var(--success-soft); color: var(--success); }
+    .tag-amber { background: var(--warning-soft); color: var(--warning); }
+    .tag-red { background: var(--danger-soft); color: var(--danger); }
+
+    /* Callout 提示框 */
+    .callout {
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin: 22px 0;
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .callout.callout-warning {
+      border-left-color: var(--warning);
+      background: var(--warning-soft);
+    }
+
+    .callout.callout-success {
+      border-left-color: var(--success);
+      background: var(--success-soft);
+    }
+
+    .callout-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .callout p:last-child, .callout ul:last-child {
+      margin-bottom: 0;
+    }
+
+    /* 细粒度专家可视化模块 */
+    .diagram-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 22px;
+      margin: 20px 0;
+    }
+
+    .combo-compare {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    .combo-col {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+    }
+
+    .combo-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+
+    .combo-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+    }
+
+    .expert-grid {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .expert-grid-8 {
+      grid-template-columns: repeat(4, 1fr);
+    }
+
+    .expert-grid-32 {
+      grid-template-columns: repeat(8, 1fr);
+    }
+
+    .expert-cell {
+      border-radius: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .expert-grid-8 .expert-cell {
+      height: 36px;
+    }
+
+    .expert-grid-32 .expert-cell {
+      height: 16px;
+      font-size: 9px;
+    }
+
+    .expert-cell.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .combo-stat {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border-color);
+      color: var(--text-secondary);
+    }
+
+    .combo-stat strong {
+      color: var(--accent);
+      font-size: 15px;
+    }
+
+    /* 路由器 4 步流程图 */
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin: 20px 0;
+    }
+
+    .step-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      position: relative;
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+
+    .step-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+
+    .step-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    /* 代码块 */
+    .code-wrapper {
+      position: relative;
+      margin: 20px 0;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      border: 1px solid #1e293b;
+      background: var(--bg-code);
+      box-shadow: var(--shadow-md);
+    }
+
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    .copy-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    pre {
+      margin: 0;
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--text-code);
+    }
+
+    pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+    }
+
+    /* 简易语法高亮 */
+    .kw { color: #c084fc; } /* 关键字 */
+    .fn { color: #60a5fa; } /* 函数名 */
+    .cm { color: #64748b; font-style: italic; } /* 注释 */
+    .num { color: #fbbf24; } /* 数字 */
+    .str { color: #34d399; } /* 字符串 */
+
+    /* 对比表格 */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 20px 0;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      text-align: left;
+    }
+
+    th {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-weight: 600;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-color);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* MLP 结构 SVG 容器 */
+    .svg-container {
+      width: 100%;
+      overflow-x: auto;
+      display: flex;
+      justify-content: center;
+      padding: 8px 0;
+    }
+
+    /* 页脚 */
+    footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border-color);
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    /* 移动端遮罩 */
+    .overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.4);
+      z-index: 80;
+    }
+
+    /* ==========================================================================
+       响应式适配 (Tablet & Mobile)
+       ========================================================================== */
+    @media (max-width: 960px) {
+      .menu-btn {
+        display: inline-flex;
+      }
+
+      .sidebar {
+        transform: translateX(-100%);
+        box-shadow: var(--shadow-md);
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+      }
+
+      .overlay.open {
+        display: block;
+      }
+
+      .content {
+        margin-left: 0;
+        padding: 28px 20px 72px;
+      }
+
+      .grid-2, .combo-compare {
+        grid-template-columns: 1fr;
+      }
+
+      .pipeline {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 560px) {
+      .hero h1 {
+        font-size: 25px;
+      }
+
+      .pipeline {
+        grid-template-columns: 1fr;
+      }
+
+      .topbar {
+        padding: 0 16px;
+      }
+
+      .brand-badge {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部导航栏 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="menu-btn" id="menuBtn" aria-label="打开目录">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="3" y1="6" x2="21" y2="6"></line>
+          <line x1="3" y1="12" x2="21" y2="12"></line>
+          <line x1="3" y1="18" x2="21" y2="18"></line>
+        </svg>
+      </button>
+      <a href="#" class="brand">
+        <span>AI Infra 笔记</span>
+        <span class="brand-badge">MoE 专题</span>
+      </a>
+    </div>
+    <button class="theme-toggle" id="themeToggle" aria-label="切换深浅色主题">
+      <span id="themeIcon">🌙</span>
+      <span id="themeText">深色模式</span>
+    </button>
+  </header>
+
+  <div class="overlay" id="overlay"></div>
+
+  <div class="layout">
+    <!-- 侧边栏目录 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-title">核心目录</div>
+      <ul class="nav-list">
+        <li><a class="nav-link active" href="#sec-1"><span class="nav-num">01</span>为什么需要 MoE？</a></li>
+        <li><a class="nav-link" href="#sec-2"><span class="nav-num">02</span>MLP 是什么？</a></li>
+        <li><a class="nav-link" href="#sec-3"><span class="nav-num">03</span>为什么专家要越切越细？</a></li>
+        <li><a class="nav-link" href="#sec-4"><span class="nav-num">04</span>路由器如何“派活”？</a></li>
+        <li><a class="nav-link" href="#sec-5"><span class="nav-num">05</span>TP 张量并行 vs EP 专家并行</a></li>
+      </ul>
+    </aside>
+
+    <!-- 正文主区域 -->
+    <main class="content">
+      <!-- 头部说明 -->
+      <header class="hero">
+        <div class="hero-eyebrow">📚 AI Infrastructure Study Guide</div>
+        <h1>AI Infra 笔记：混合专家模型 (MoE) 核心原理解析</h1>
+        <p class="hero-desc">
+          由简入繁、层层递进拆解 Transformer 中的第二大核心组件——混合专家模型（Mixture of Experts）。涵盖核心动机、MLP 角色、细粒度切分数学原理、PyTorch 路由实现以及工业界分布式并行优化（TP vs EP）。
+        </p>
+        <div class="hero-meta">
+          <span class="meta-pill">零外部依赖 · 可离线阅读</span>
+          <span class="meta-pill">适用 GitHub Pages</span>
+          <span class="meta-pill">面试与工程导向</span>
+        </div>
+      </header>
+
+      <!-- Section 1 -->
+      <section id="sec-1">
+        <div class="section-header">
+          <span class="section-badge">01</span>
+          <h2>为什么需要 MoE？（全脑工作 vs 局部调用）</h2>
+        </div>
+        <p>
+          理解 MoE 最直接的方式，是看清它到底解决了什么根本矛盾：<strong>如何在保留庞大知识总量（高智商）的同时，大幅降低单次推理的计算量（低成本）？</strong>
+        </p>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">传统 Dense 稠密模型</span>
+              <span class="tag tag-amber">全脑工作</span>
+            </div>
+            <p>
+              每个词（Token）进入网络，都要把模型里的<strong>所有参数</strong>从头到尾算一遍。
+            </p>
+            <ul>
+              <li><strong>Scaling Law 矛盾</strong>：参数翻 10 倍，模型更聪明，但单次推理的算力成本和延迟也呈<strong>线性暴增 10 倍</strong>。</li>
+              <li><strong>形象类比</strong>：不管来了一张多简单的报销单，都必须让全公司 10,000 名员工一起开会审批，效率极低。</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">MoE 稀疏激活模型</span>
+              <span class="tag tag-green">局部调用</span>
+            </div>
+            <p>
+              将巨大的前馈网络拆分成几十甚至上百个小模块，每个小模块就是一个<strong>“专家（Expert）”</strong>。
+            </p>
+            <ul>
+              <li><strong>核心机制</strong>：前面放一个<strong>路由器（Router / Gate）</strong>，看一眼当前词的特征，<strong>只挑出最擅长的 2 个专家</strong>干活，其余专家全部休眠。</li>
+              <li><strong>最终效果</strong>：拥有 10,000 名员工的<strong>知识总量</strong>，但每次只支付 2 个人的<strong>算力工资</strong>。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="callout">
+          <div class="callout-title">💡 核心结论</div>
+          <p>MoE 通过“路由 + 稀疏激活”，成功<strong>解耦了模型的总参数量与单次前向计算量</strong>。</p>
+        </div>
+      </section>
+
+      <!-- Section 2 -->
+      <section id="sec-2">
+        <div class="section-header">
+          <span class="section-badge">02</span>
+          <h2>MLP 是什么？</h2>
+        </div>
+        <p>
+          <strong>MLP</strong> 的全称是 <strong>Multi-Layer Perceptron（多层感知机）</strong>，在大模型语境下常被称为 <strong>FFN（前馈神经网络）</strong>。一个标准的 Transformer 块（Block）里只有两个核心组件：
+        </p>
+        <ul>
+          <li><strong>Attention（注意力机制）</strong>：负责<strong>沟通与串联</strong>。让每个词去环顾四周，收集上下文信息（例如知道“它”指代前面的“苹果”）。</li>
+          <li><strong>MLP（多层感知机）</strong>：负责<strong>独立思考与记忆</strong>。在收集完上下文后，对每个词独立地进行非线性加工，并调用存储在权重中的事实知识。</li>
+        </ul>
+
+        <h3>MLP 的内部结构（每个专家的本质）</h3>
+        <p>
+          每个专家本质上就是一个小 MLP。通常包含<strong>升维矩阵（Up-projection）</strong>、<strong>激活函数（如 SiLU/GELU）</strong>与<strong>降维矩阵（Down-projection）</strong>；现代大模型（如 Llama / DeepSeek）通常会多引入一个门控矩阵，构成 <strong>SwiGLU</strong> 结构。
+        </p>
+
+        <div class="diagram-box">
+          <div class="svg-container">
+            <svg width="680" height="120" viewBox="0 0 680 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MLP 内部结构示意图">
+              <!-- Input -->
+              <rect x="10" y="34" width="96" height="52" rx="8" fill="var(--bg-card)" stroke="var(--border-color)" stroke-width="1.5"/>
+              <text x="58" y="56" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text-primary)">词向量 x</text>
+              <text x="58" y="73" text-anchor="middle" font-size="11" fill="var(--text-muted)">dim = 4096</text>
+
+              <!-- Arrow -->
+              <line x1="106" y1="60" x2="146" y2="60" stroke="var(--accent)" stroke-width="2"/>
+              <polygon points="146,55 156,60 146,65" fill="var(--accent)"/>
+
+              <!-- Up-proj -->
+              <rect x="156" y="20" width="128" height="80" rx="8" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+              <text x="220" y="52" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-text)">Up-projection</text>
+              <text x="220" y="70" text-anchor="middle" font-size="11" fill="var(--text-secondary)">升维放大特征空间</text>
+              <text x="220" y="86" text-anchor="middle" font-size="10" fill="var(--text-muted)">4096 → 16384</text>
+
+              <!-- Arrow -->
+              <line x1="284" y1="60" x2="314" y2="60" stroke="var(--accent)" stroke-width="2"/>
+              <polygon points="314,55 324,60 314,65" fill="var(--accent)"/>
+
+              <!-- Activation -->
+              <rect x="324" y="30" width="106" height="60" rx="8" fill="var(--success-soft)" stroke="var(--success)" stroke-width="1.5"/>
+              <text x="377" y="56" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">激活函数</text>
+              <text x="377" y="73" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">SiLU / SwiGLU</text>
+
+              <!-- Arrow -->
+              <line x1="430" y1="60" x2="460" y2="60" stroke="var(--accent)" stroke-width="2"/>
+              <polygon points="460,55 470,60 460,65" fill="var(--accent)"/>
+
+              <!-- Down-proj -->
+              <rect x="470" y="20" width="128" height="80" rx="8" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+              <text x="534" y="52" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-text)">Down-projection</text>
+              <text x="534" y="70" text-anchor="middle" font-size="11" fill="var(--text-secondary)">降维输出回残差流</text>
+              <text x="534" y="86" text-anchor="middle" font-size="10" fill="var(--text-muted)">16384 → 4096</text>
+
+              <!-- Arrow -->
+              <line x1="598" y1="60" x2="626" y2="60" stroke="var(--accent)" stroke-width="2"/>
+              <polygon points="626,55 636,60 626,65" fill="var(--accent)"/>
+
+              <!-- Output -->
+              <rect x="636" y="34" width="34" height="52" rx="6" fill="var(--bg-card)" stroke="var(--border-color)" stroke-width="1.5"/>
+              <text x="653" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text-primary)">y</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="callout callout-success">
+          <div class="callout-title">🎯 面试高频考点：参数分布在哪？</div>
+          <p>
+            即便在稀疏 MoE 架构中，<strong>80% ~ 90% 的模型参数依然集中在 MoE（MLP）层</strong>，而非 Attention 层。因此，在算力或显存受限进行工程优化时，MoE 层永远是投入产出比最高的优化目标。
+          </p>
+        </div>
+      </section>
+
+      <!-- Section 3 -->
+      <section id="sec-3">
+        <div class="section-header">
+          <span class="section-badge">03</span>
+          <h2>为什么专家要越切越细？（Fine-grained Experts）</h2>
+        </div>
+        <p>
+          行业演进的明确趋势是：<strong>专家数量大幅增加、单个专家体积变小</strong>（例如早期 Mixtral / Grok 只有 8 个专家，而 DeepSeek V3 跃升至 <strong>256 个专家</strong>）。在<strong>总参数量和单次计算量完全不变</strong>的前提下，切得越细带来两大质变：
+        </p>
+
+        <div class="diagram-box">
+          <div class="combo-compare">
+            <!-- 粗粒度 -->
+            <div class="combo-col">
+              <div class="combo-label">粗粒度切分（如 Mixtral 8×7B）</div>
+              <div class="combo-sub">8 个大专家，每次激活 Top-2（调用 25% 参数）</div>
+              <div class="expert-grid expert-grid-8">
+                <div class="expert-cell active">E1</div>
+                <div class="expert-cell">E2</div>
+                <div class="expert-cell">E3</div>
+                <div class="expert-cell active">E4</div>
+                <div class="expert-cell">E5</div>
+                <div class="expert-cell">E6</div>
+                <div class="expert-cell">E7</div>
+                <div class="expert-cell">E8</div>
+              </div>
+              <div class="combo-stat">组合数 C(8, 2) = <strong>28 种</strong></div>
+            </div>
+
+            <!-- 细粒度 -->
+            <div class="combo-col">
+              <div class="combo-label">细粒度切分（DeepSeek 演进路线）</div>
+              <div class="combo-sub">切碎 4 倍 → 32 个小专家，每次激活 Top-8（计算量相同）</div>
+              <div class="expert-grid expert-grid-32">
+                <div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div>
+                <div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div>
+                <div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div>
+                <div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell active"></div><div class="expert-cell"></div><div class="expert-cell"></div><div class="expert-cell"></div>
+              </div>
+              <div class="combo-stat">组合数 C(32, 8) ≈ <strong>1,050 万种</strong>（DeepSeek V3 达 256 个专家）</div>
+            </div>
+          </div>
+        </div>
+
+        <ul>
+          <li><strong>组合灵活性爆炸</strong>：同样重量的塑料，8 块大积木只能拼出有限造型；做成 256 块小积木，几乎可以精准拼出任何复杂的特征组合。</li>
+          <li><strong>避免“能力混杂”</strong>：专家太少时，一个大专家被迫同时兼顾代码、财报、食谱等无关知识，参数相互干扰；切细后每个小专家都能在更垂直的领域高度专精。</li>
+        </ul>
+      </section>
+
+      <!-- Section 4 -->
+      <section id="sec-4">
+        <div class="section-header">
+          <span class="section-badge">04</span>
+          <h2>路由器（Router / Gate）到底是怎么“派活”的？</h2>
+        </div>
+        <p>
+          路由器本质上是一个极其轻量的线性分类器（仅需一个极小的权重矩阵 <code>W_g</code>），通过以下 <strong>4 个步骤</strong> 为每个 Token 独立完成派活：
+        </p>
+
+        <div class="pipeline">
+          <div class="step-card">
+            <div class="step-num">STEP 01</div>
+            <div class="step-title">维度展平 (Reshape)</div>
+            <div class="step-desc">把 <code>[B, S, D]</code> 压扁为 <code>[B×S, D]</code>，得到独立的词向量列表。</div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">STEP 02</div>
+            <div class="step-title">矩阵打分 (Logits)</div>
+            <div class="step-desc">与门控矩阵 <code>W_g</code> 相乘，算出每个词对所有专家的亲和度得分。</div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">STEP 03</div>
+            <div class="step-title">概率化 (Softmax)</div>
+            <div class="step-desc">将原始得分压缩到 0~1 之间，且所有专家概率之和为 1。</div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">STEP 04</div>
+            <div class="step-title">掐尖加权 (Top-K)</div>
+            <div class="step-desc">只选概率最高的 K 个专家计算，最后按概率权重加权求和输出。</div>
+          </div>
+        </div>
+
+        <div class="code-wrapper">
+          <div class="code-header">
+            <span>moe_layer.py · PyTorch 核心实现示意</span>
+            <button class="copy-btn" data-copy>复制代码</button>
+          </div>
+          <pre><code><span class="kw">import</span> torch
+<span class="kw">import</span> torch.nn.functional <span class="kw">as</span> F
+
+<span class="kw">def</span> <span class="fn">moe_forward</span>(x, w_experts, w_gate, num_experts=<span class="num">8</span>, top_k=<span class="num">2</span>):
+    <span class="cm"># 1. 维度展平：[Batch, Seq, Dim] -> [Total_Tokens, Dim]</span>
+    B, S, D = x.shape
+    tokens = x.<span class="fn">view</span>(-<span class="num">1</span>, D)  <span class="cm"># 方便按单个 Token 独立路由</span>
+
+    <span class="cm"># 2. 路由打分：计算每个 Token 对所有专家的亲和度 Logits</span>
+    <span class="cm"># tokens: [N, D], w_gate: [D, E] -> logits: [N, E]</span>
+    logits = tokens @ w_gate
+
+    <span class="cm"># 3. Softmax 转化为概率分布</span>
+    probs = F.<span class="fn">softmax</span>(logits, dim=-<span class="num">1</span>)
+
+    <span class="cm"># 4. 挑选得分最高的 Top-K 个专家及其对应权重与索引</span>
+    topk_probs, topk_indices = torch.<span class="fn">topk</span>(probs, k=top_k, dim=-<span class="num">1</span>)
+
+    <span class="cm"># 5. 分发计算与加权合并（基础教学版：遍历每个专家收集 Token）</span>
+    out = torch.<span class="fn">zeros_like</span>(tokens)
+    <span class="kw">for</span> e <span class="kw">in</span> <span class="fn">range</span>(num_experts):
+        <span class="cm"># 找出被路由到当前专家 e 的所有 Token 行号与槽位</span>
+        token_idx, slot_idx = torch.<span class="fn">where</span>(topk_indices == e)
+        <span class="kw">if</span> token_idx.numel() == <span class="num">0</span>:
+            <span class="kw">continue</span>
+
+        <span class="cm"># 取出对应 Token 并执行该专家的矩阵计算（工业界通常用 SwiGLU）</span>
+        expert_out = tokens[token_idx] @ w_experts[e]
+        weights = topk_probs[token_idx, slot_idx].<span class="fn">unsqueeze</span>(-<span class="num">1</span>)
+
+        <span class="cm"># 将加权后的专家输出累加回原始位置</span>
+        out[token_idx] += expert_out * weights
+
+    <span class="kw">return</span> out.<span class="fn">view</span>(B, S, D)</code></pre>
+        </div>
+        <p style="font-size: 13px; color: var(--text-muted);">
+          * 注：工业界底层通常不会使用 Python <code>for</code> 循环逐个分发，而是采用如 DeepSeek 开源的 <code>DeepGEMM</code> 或 <code>FlashInfer</code> 等高性能融合算子来加速调度与矩阵乘。
+        </p>
+      </section>
+
+      <!-- Section 5 -->
+      <section id="sec-5">
+        <div class="section-header">
+          <span class="section-badge">05</span>
+          <h2>单卡塞不下怎么办？（TP 张量并行 vs EP 专家并行）</h2>
+        </div>
+        <p>
+          当专家数量扩展到 256 个、单张 GPU 显存无法容纳全部权重时，必须将模型切分到多张卡上。工业界的核心方案对比如下：
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>对比维度</th>
+                <th>张量并行 (Tensor Parallelism, TP)</th>
+                <th>专家并行 (Expert Parallelism, EP)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>切分方式</strong></td>
+                <td>将<strong>每个专家的矩阵</strong>横向切碎，每张卡持有所有专家的一部分。</td>
+                <td>保持<strong>单个专家完整</strong>，将不同的专家整块分配到不同 GPU 上。</td>
+              </tr>
+              <tr>
+                <td><strong>计算效率</strong></td>
+                <td><span class="tag tag-red">较低</span> 仅激活 Top-K 专家，矩阵被切得太细碎，吃不满 GPU 算力。</td>
+                <td><span class="tag tag-green">较高</span> 单卡执行完整专家矩阵，算力饱和度更高、负载均衡更好。</td>
+              </tr>
+              <tr>
+                <td><strong>通信原语与开销</strong></td>
+                <td><strong>All-Reduce</strong>：每张卡需与所有卡同步合并“半成品”，通信量随总卡数呈 <strong>O(N²)</strong> 增长。</td>
+                <td><strong>All-to-All</strong>：Token 仅点对点发往被选中的 K 张卡，通信开销<strong>固定取决于 K</strong>，不随 N 暴增。</td>
+              </tr>
+              <tr>
+                <td><strong>适用硬件拓扑</strong></td>
+                <td><strong>机内通信 (Intra-node)</strong>：依赖超高带宽的 <strong>NVLink</strong>，难以跨机扩展。</td>
+                <td><strong>跨机通信 (Inter-node)</strong>：可在 <strong>InfiniBand</strong> 上大规模扩展（即 DeepSeek 的 <strong>Wide EP</strong> 架构）。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">🤔 关键追问：既然张量并行 (TP) 每张卡的绝对计算量更小，为什么效率反而低？</div>
+          <p>单看数学上的“矩阵乘法”，TP 下每张卡的计算量确实变成了原来的 1/N。但工程效率受制于两大 GPU 物理现实：</p>
+          <ul>
+            <li><strong>单卡算力吃不饱（矩阵过于细碎）</strong>：MoE 本身就是稀疏的，分到每个专家的 Token 本来就少；TP 再把专家矩阵切碎成 1/N 后，矩阵变得又小又碎。GPU 就像一台巨大的压路机去压一小撮沙子，大量 <strong>Tensor Core</strong> 处于空转状态，算子启动与显存读写开销反而占了大头。</li>
+            <li><strong>等通信的时间比算的时间还长</strong>：因为每张卡只算了“半成品”，每次算完这极小的一点活后，<strong>所有卡必须立刻停下来互相等彼此</strong>，做一次全局 <code>All-Reduce</code> 同步合并才能继续。同步等待的延迟，往往远大于它省下来的那点计算时间。</li>
+          </ul>
+        </div>
+      </section>
+
+      <footer>
+        <span>AI Infra 学习笔记 · 混合专家模型 (MoE)</span>
+        <span>Standalone HTML · 适配 GitHub Pages</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // 1. 深浅色主题切换（记忆在 localStorage）
+      const root = document.documentElement;
+      const themeToggle = document.getElementById('themeToggle');
+      const themeIcon = document.getElementById('themeIcon');
+      const themeText = document.getElementById('themeText');
+
+      function applyTheme(theme) {
+        root.setAttribute('data-theme', theme);
+        themeIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
+        themeText.textContent = theme === 'dark' ? '浅色模式' : '深色模式';
+      }
+
+      const savedTheme = localStorage.getItem('moe-doc-theme');
+      if (savedTheme) {
+        applyTheme(savedTheme);
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        applyTheme('dark');
+      }
+
+      themeToggle.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        localStorage.setItem('moe-doc-theme', next);
+      });
+
+      // 2. 移动端侧边栏抽屉开关
+      const menuBtn = document.getElementById('menuBtn');
+      const sidebar = document.getElementById('sidebar');
+      const overlay = document.getElementById('overlay');
+
+      function closeSidebar() {
+        sidebar.classList.remove('open');
+        overlay.classList.remove('open');
+      }
+
+      menuBtn.addEventListener('click', () => {
+        sidebar.classList.toggle('open');
+        overlay.classList.toggle('open');
+      });
+
+      overlay.addEventListener('click', closeSidebar);
+
+      // 3. 滚动高亮当前章节导航
+      const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+      const sections = navLinks.map(link => document.querySelector(link.getAttribute('href')));
+
+      navLinks.forEach(link => {
+        link.addEventListener('click', () => {
+          if (window.innerWidth <= 960) closeSidebar();
+        });
+      });
+
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            const id = '#' + entry.target.id;
+            navLinks.forEach(link => {
+              link.classList.toggle('active', link.getAttribute('href') === id);
+            });
+          }
+        });
+      }, { rootMargin: '-15% 0px -70% 0px', threshold: 0 });
+
+      sections.forEach(sec => sec && observer.observe(sec));
+
+      // 4. 代码一键复制（兼容 iFrame 与离线环境）
+      document.querySelectorAll('[data-copy]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const codeEl = btn.closest('.code-wrapper').querySelector('pre code');
+          const text = codeEl.innerText;
+
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+
+          try {
+            document.execCommand('copy');
+            const prev = btn.textContent;
+            btn.textContent = '已复制 ✓';
+            setTimeout(() => { btn.textContent = prev; }, 1600);
+          } catch (e) {
+            btn.textContent = '复制失败';
+          } finally {
+            document.body.removeChild(textarea);
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
