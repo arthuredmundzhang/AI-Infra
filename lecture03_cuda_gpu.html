@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lecture 03: GPU 架构与 CUDA 核函数入门 | AI Infra 学习与投研备忘录</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --text: #1e293b;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --accent: #0f766e;
+    --accent-light: #f0fdfa;
+    --blue: #2563eb;
+    --blue-light: #eff6ff;
+    --amber: #b45309;
+    --amber-light: #fffbeb;
+    --code-bg: #0f172a;
+    --code-text: #e2e8f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.75;
+    margin: 0;
+    padding: 0;
+  }
+  .container {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 36px 20px 64px;
+  }
+  .nav-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+    margin-bottom: 24px;
+  }
+  .nav-bar a {
+    color: var(--blue);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .nav-bar a:hover {
+    text-decoration: underline;
+  }
+  header {
+    border-bottom: 2px solid var(--border);
+    padding-bottom: 20px;
+    margin-bottom: 30px;
+  }
+  .tag {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-light);
+    border: 1px solid #99f6e4;
+    padding: 2px 10px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  h1 {
+    font-size: 27px;
+    margin: 4px 0 8px;
+    line-height: 1.35;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 15px;
+    margin: 0;
+  }
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 24px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 14px;
+    color: #0f172a;
+    border-left: 4px solid var(--accent);
+    padding-left: 12px;
+  }
+  p { margin: 10px 0; }
+  ul, ol { padding-left: 22px; margin: 10px 0; }
+  li { margin: 6px 0; }
+  .callout {
+    background: var(--blue-light);
+    border-left: 4px solid var(--blue);
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 14px 0;
+    font-size: 14.5px;
+  }
+  .warn {
+    background: var(--amber-light);
+    border-left: 4px solid var(--amber);
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 14px 0;
+    font-size: 14.5px;
+  }
+  figure {
+    margin: 18px 0;
+    text-align: center;
+  }
+  figure img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+  }
+  figcaption {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: #f1f5f9;
+    font-weight: 600;
+  }
+  .formula-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 18px;
+    text-align: center;
+    font-family: "SFMono-Regular", Consolas, monospace;
+    font-size: 16px;
+    font-weight: 600;
+    margin: 14px 0;
+    color: var(--accent);
+  }
+  pre {
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 16px 18px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 13.5px;
+    line-height: 1.6;
+    margin: 14px 0;
+  }
+  code {
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  p code, li code, td code {
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.92em;
+  }
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <nav class="nav-bar">
+    <a href="index.html">← 返回 AI Infra 学习与投研备忘录首页</a>
+    <span style="color: var(--muted);">arthuredmundzhang / AI-Infra</span>
+  </nav>
+
+  <header>
+    <span class="tag">Lecture 03 · AI Infra & First Principles</span>
+    <h1>Lecture 03：GPU 架构与 CUDA 核函数入门（从存储分层到 Vector Add）</h1>
+    <p class="subtitle">由简单到复杂：从“为什么老聊内存而不是算力”，一路拆解到存储分层图解、SM / Warp / Block / Thread 全景，以及第一段 CUDA 向量加法代码。</p>
+  </header>
+
+  <section>
+    <h2>1. 为什么 GPU 优化老在聊“内存”，而不是“算力”？</h2>
+    <p>用<strong>大厨做菜</strong>打比方：顶级大厨（<strong>GPU 计算核心</strong>）切菜飞快，1 秒能切 100 刀；但如果备菜区在楼下冷库（<strong>显存 VRAM / HBM</strong>），每次拿菜上下楼要花 10 秒——哪怕大厨切菜再快 10 倍，总耗时也几乎不变。</p>
+    <ul>
+      <li><strong>搬运数据</strong>（显存 ↔ 计算核心） = 走楼梯拿菜</li>
+      <li><strong>做加减乘除</strong> = 切菜</li>
+    </ul>
+    <div class="callout">
+      <strong>典型例子：<code>vector_add</code>（向量加法）</strong><br>
+      两个数组相加，每做 <strong>1 次加法</strong>，却要 <strong>读 2 次、写 1 次</strong>（3 次搬运）。所以它不是算力不够（Compute-bound），而是卡在内存搬运上（<strong>Memory-bound</strong>）。整个 GPU 的内存分层设计，本质上都是为了<strong>少跑楼梯</strong>。
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 什么是 VRAM（显存）？</h2>
+    <p><strong>VRAM（Video Random Access Memory）</strong>，中文叫<strong>显存</strong>。</p>
+    <ul>
+      <li><strong>CPU 内存（RAM）</strong>：整间餐厅的总仓库，容量大，但离 GPU 远。</li>
+      <li><strong>GPU 显存（VRAM）</strong>：专属于 GPU 的楼下冷库，直接决定了你能装下多大的模型（如 H100 80GB、RTX 4090 24GB，用来存放模型权重、KV Cache 等）。</li>
+      <li><strong>HBM（高带宽内存）</strong>：A100/H100 等数据中心卡使用的 VRAM 形态，紧贴在芯片旁边（<strong>Off-chip, On-package</strong>），因此同款 H100 可以有 80GB 和 141GB 等不同显存配置。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>3. GPU 存储分层图解（最小最快 → 最大最慢）</h2>
+    <p>GPU 里有很多间独立的厨房，每间叫一个 <strong>SM（Streaming Multiprocessor，流多处理器）</strong>，一块 H100 上有 100 多个 SM。每个 SM 内有 <strong>4 个象限（Quadrant）</strong>，各包含 CUDA Core 与 Tensor Core。</p>
+
+    <figure>
+      <img src="./gpu-memory-hierarchy.jpg" alt="GPU 内存层级结构图（Register / Shared Memory & L1 / L2 / VRAM）">
+      <figcaption>图：现代 NVIDIA GPU（如 H100）内存层级结构。注意 Shared Memory 仅在单个 SM 内部共享，真正的全局共享从 L2 Cache 和 VRAM/HBM 开始。（请将配套图片命名为 <code>gpu-memory-hierarchy.jpg</code> 并与本 HTML 放在同一目录下）</figcaption>
+    </figure>
+
+    <div class="callout">
+      <strong>面试高频坑点</strong>：Shared Memory 虽然叫“共享内存”，但它<strong>不是所有 SM 共享</strong>，而是<strong>只在一个 SM 内部的 4 个象限（同一个 Block 的线程）之间共享</strong>；物理上它和 L1 Cache 是同一块高速 <strong>SRAM</strong>，区别在于 Shared Memory 由程序员手动控制，L1 由硬件自动管理。
+    </div>
+  </section>
+
+  <section>
+    <h2>4. 串起全景：Grid / Block / Thread / Warp / SM</h2>
+    <p>把软件概念和硬件结构融合起来，就是一套<strong>“施工队派活”</strong>的流程（以 8,000 个元素相加为例）：</p>
+    <table>
+      <thead>
+        <tr>
+          <th>概念</th>
+          <th>软件 / 硬件</th>
+          <th>对应比喻</th>
+          <th>核心规则 &amp; 对应存储</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Grid（网格）</strong></td>
+          <td>软件（你定义）</td>
+          <td>整个工程队</td>
+          <td>包含本次 Kernel 的所有 Block；全局共享 <strong>L2 Cache + VRAM</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Block（线程块）</strong></td>
+          <td>软件（你定义）</td>
+          <td>施工班组（如 256 人）</td>
+          <td>整包塞进一个 SM（不能拆）；组内共享 <strong>Shared Memory</strong>（SM 内共用 L1）</td>
+        </tr>
+        <tr>
+          <td><strong>Thread（线程）</strong></td>
+          <td>软件（你定义）</td>
+          <td>1 个工人</td>
+          <td>算 1 个数据元素；独占自己的 <strong>Register</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Warp（线程束）</strong></td>
+          <td><strong>硬件（自动划分）</strong></td>
+          <td>32 人小分队</td>
+          <td>硬件调度最小单位；1 个周期齐步走执行同一条指令（<strong>SIMT</strong>）</td>
+        </tr>
+        <tr>
+          <td><strong>SM（流多处理器）</strong></td>
+          <td><strong>硬件</strong></td>
+          <td>独立车间</td>
+          <td>内有 4 个 Warp Scheduler（工头），1 个周期最多调度 4 × 32 = <strong>128</strong> 个线程</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><strong>Block Size 选型法则</strong>：硬件上限是 <strong>1,024</strong> 线程/Block。工程上优先选 2 的幂次（如 <strong>256</strong> 或 <strong>512</strong>），很少低于 <strong>128</strong>（因为 4 × 32 = 128，低于它会导致车间工位空转）。然后用总元素数向上取整算出 Block 数量：<code>grid_size = ceil(N / block_size)</code>。</p>
+  </section>
+
+  <section>
+    <h2>5. 线程定位公式与 Vector Add 核心代码</h2>
+    <p>每个线程都跑同一份代码，硬件会给它塞三个坐标：<code>blockIdx.x</code>（班组号）、<code>blockDim.x</code>（班组大小）、<code>threadIdx.x</code>（组内序号），以此算出全局唯一工号：</p>
+    <div class="formula-box">idx = blockIdx.x * blockDim.x + threadIdx.x</div>
+    <p>例如：班组大小 256，位于 1 号班组（<code>blockIdx.x = 1</code>）、组内 176 号（<code>threadIdx.x = 176</code>），全局工号为 <code>1 * 256 + 176 = 432</code>。</p>
+    <pre><code>__global__ void vector_add(float* A, float* B, float* C, int N) {
+    // 1. 算出我是谁
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+    // 2. 防越界保护（例如 32 * 256 = 8192 &gt; 8000，多出的 192 个线程直接下班）
+    if (idx &lt; N) {
+        // 3. 读 A、读 B、相加、写回 C
+        C[idx] = A[idx] + B[idx];
+    }
+}</code></pre>
+    <p><strong>跑分与 SIMT 收尾</strong>：在 256 MB 大向量测试中，CPU 循环耗时约 <strong>141 ms</strong>，GPU 核函数仅 <strong>0.7 ms</strong>——但把数据从 CPU 搬到 GPU 显存的开销往往远大于计算本身。底层执行时，上面那一行加法会被拆成“读 A、读 B、相加、写 C”等多条指令，每个 Warp 里的 32 个线程在每个周期同步执行同一条指令。</p>
+  </section>
+
+  <section>
+    <h2>6. 讲座口误勘误备忘</h2>
+    <div class="warn">
+      <ol>
+        <li><strong>单 Block 最大线程数</strong>：讲座口误说 1,000，CUDA 实际硬件上限是 <strong>1,024</strong>。</li>
+        <li><strong>H100 的 Tensor Core 代数</strong>：讲座说第 1 代，实际 H100（Hopper）是<strong>第 4 代</strong>（Volta 1 → Turing 2 → Ampere 3 → Hopper 4 → Blackwell 5）。</li>
+        <li><strong>索引计算口算示例</strong>：<code>blockDim = 1000</code> 与 <code>1024</code> 在口算中混用了，严格按公式 <code>blockIdx.x * blockDim.x + threadIdx.x</code> 计算即可。</li>
+        <li><strong>边界检查</strong>：用 256 分块处理 8,000 个元素会启动 8,192 个线程，生产代码中必须加 <code>if (idx &lt; N)</code>。</li>
+      </ol>
+    </div>
+  </section>
+
+  <footer>
+    AI Infra 学习与投研备忘录 · Lecture 03 · 适合直接托管于 GitHub Pages
+  </footer>
+</div>
+</body>
+</html>
